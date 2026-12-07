@@ -12,8 +12,9 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  async function send(form, submitter) {
+  async function send(form, submitter, voteValue) {
     const data = new FormData(form, submitter);
+    if (voteValue !== undefined) data.set('value', voteValue);
     const response = await fetch(form.action, {
       method: 'POST',
       headers: { Accept: 'application/json' },
@@ -43,69 +44,70 @@ document.addEventListener('DOMContentLoaded', () => {
     form.classList.toggle('voted-down', result.value === -1);
     buttons.forEach((button) => {
       const selected = Number(button.value) === result.value;
-      button.disabled = selected;
+      button.disabled = false;
       button.setAttribute('aria-pressed', String(selected));
-      button.title = selected ? 'Эта оценка уже поставлена' : '';
+      button.title = selected ? 'Убрать оценку' : '';
     });
   }
 
-  document.querySelectorAll('[data-vote]').forEach((form) => {
+  const pendingVotes = new WeakSet();
+  document.addEventListener('submit', async (event) => {
+    const form = event.target;
+    if (!form.matches('[data-vote]')) return;
+    event.preventDefault();
+    if (pendingVotes.has(form) || !event.submitter || event.submitter.disabled) return;
+    pendingVotes.add(form);
     const error = form.querySelector('[data-ajax-error]');
     const buttons = Array.from(form.querySelectorAll('button[type="submit"]'));
-    let pending = false;
-    form.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      if (pending || !event.submitter || event.submitter.disabled) return;
-      pending = true;
-      error.hidden = true;
-      const previous = buttons.map((button) => button.disabled);
-      try {
-        const response = send(form, event.submitter);
-        buttons.forEach((button) => { button.disabled = true; });
-        const result = await response;
-        if (result) updateVote(form, buttons, result);
-      } catch (failure) {
-        buttons.forEach((button, index) => { button.disabled = previous[index]; });
-        showError(error, failure);
-      } finally {
-        pending = false;
-      }
-    });
+    error.hidden = true;
+    const previous = buttons.map((button) => button.disabled);
+    try {
+      const selected = event.submitter.getAttribute('aria-pressed') === 'true';
+      const response = send(form, event.submitter, selected ? '0' : event.submitter.value);
+      buttons.forEach((button) => { button.disabled = true; });
+      const result = await response;
+      if (result) updateVote(form, buttons, result);
+    } catch (failure) {
+      buttons.forEach((button, index) => { button.disabled = previous[index]; });
+      showError(error, failure);
+    } finally {
+      pendingVotes.delete(form);
+    }
   });
 
-  const acceptForms = Array.from(document.querySelectorAll('[data-accept-answer]'));
-  const acceptButtons = acceptForms.map((form) => form.querySelector('button'));
   let accepting = false;
-  acceptForms.forEach((form) => {
-    form.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      if (accepting || !event.submitter || event.submitter.disabled) return;
-      accepting = true;
-      acceptForms.forEach((candidate) => {
-        candidate.querySelector('[data-ajax-error]').hidden = true;
-      });
-      const previous = acceptButtons.map((button) => button.disabled);
-      try {
-        const response = send(form, event.submitter);
-        acceptButtons.forEach((button) => { button.disabled = true; });
-        const result = await response;
-        if (!result) return;
-        document.querySelectorAll('[data-answer-id]').forEach((card) => {
-          const selected = card.dataset.answerId === String(result.answer_id);
-          card.classList.toggle('border-success', selected);
-          card.querySelector('[data-correct-badge]').hidden = !selected;
-          const button = card.querySelector('[data-accept-answer] button');
-          if (button) {
-            button.disabled = selected;
-            button.textContent = selected ? 'Ответ уже выбран' : 'Отметить верным';
-          }
-        });
-      } catch (failure) {
-        acceptButtons.forEach((button, index) => { button.disabled = previous[index]; });
-        showError(form.querySelector('[data-ajax-error]'), failure);
-      } finally {
-        accepting = false;
-      }
+  document.addEventListener('submit', async (event) => {
+    const form = event.target;
+    if (!form.matches('[data-accept-answer]')) return;
+    event.preventDefault();
+    if (accepting || !event.submitter || event.submitter.disabled) return;
+    accepting = true;
+    const acceptForms = Array.from(document.querySelectorAll('[data-accept-answer]'));
+    const acceptButtons = acceptForms.map((candidate) => candidate.querySelector('button'));
+    acceptForms.forEach((candidate) => {
+      candidate.querySelector('[data-ajax-error]').hidden = true;
     });
+    const previous = acceptButtons.map((button) => button.disabled);
+    try {
+      const response = send(form, event.submitter);
+      acceptButtons.forEach((button) => { button.disabled = true; });
+      const result = await response;
+      if (!result) return;
+      document.querySelectorAll('[data-answer-id]').forEach((card) => {
+        const selected = card.dataset.answerId === String(result.answer_id);
+        card.classList.toggle('border-success', selected);
+        card.querySelector('[data-correct-badge]').hidden = !selected;
+        const button = card.querySelector('[data-accept-answer] button');
+        if (button) {
+          button.disabled = selected;
+          button.textContent = selected ? 'Ответ уже выбран' : 'Отметить верным';
+        }
+      });
+    } catch (failure) {
+      acceptButtons.forEach((button, index) => { button.disabled = previous[index]; });
+      showError(form.querySelector('[data-ajax-error]'), failure);
+    } finally {
+      accepting = false;
+    }
   });
 });

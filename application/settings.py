@@ -15,6 +15,8 @@ from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
+from redis.backoff import NoBackoff
+from redis.retry import Retry
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -53,6 +55,7 @@ INSTALLED_APPS = [
     'django.contrib.contenttypes',
     'django.contrib.sessions',
     'django.contrib.messages',
+    'django.contrib.postgres',
     'django.contrib.staticfiles',
 
     'core.apps.CoreConfig',
@@ -69,7 +72,8 @@ MIDDLEWARE = [
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
 
-DEBUG_TOOLBAR_ENABLED = DEBUG and 'test' not in sys.argv
+RUNNING_TESTS = 'test' in sys.argv
+DEBUG_TOOLBAR_ENABLED = DEBUG and not RUNNING_TESTS
 if DEBUG_TOOLBAR_ENABLED:
     INSTALLED_APPS.append('debug_toolbar')
     MIDDLEWARE.insert(0, 'debug_toolbar.middleware.DebugToolbarMiddleware')
@@ -165,11 +169,69 @@ MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 
 
-# Email
-# https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
+REDIS_HOST = os.environ.get('REDIS_HOST', 'redis' if IN_DOCKER else '127.0.0.1')
+REDIS_PORT = int(os.environ.get('REDIS_PORT', '6379'))
+REDIS_CACHE_DB = int(os.environ.get('REDIS_CACHE_DB', '0'))
+REDIS_BROKER_DB = int(os.environ.get('REDIS_BROKER_DB', '1'))
+REDIS_BEAT_DB = int(os.environ.get('REDIS_BEAT_DB', '2'))
+if len({REDIS_CACHE_DB, REDIS_BROKER_DB, REDIS_BEAT_DB}) != 3:
+    raise ImproperlyConfigured('Укажите разные номера баз Redis для кеша, брокера и расписания.')
 
+REDIS_URL = f'redis://{REDIS_HOST}:{REDIS_PORT}'
+CACHES = {
+    'default': {
+        'BACKEND': 'django_redis.cache.RedisCache',
+        'LOCATION': f'{REDIS_URL}/{REDIS_CACHE_DB}',
+        'TIMEOUT': 600,
+        'OPTIONS': {
+            'CLIENT_CLASS': 'django_redis.client.DefaultClient',
+            'SOCKET_CONNECT_TIMEOUT': 0.5,
+            'SOCKET_TIMEOUT': 0.5,
+            'CONNECTION_POOL_KWARGS': {'retry': Retry(NoBackoff(), 0)},
+            'IGNORE_EXCEPTIONS': True,
+        },
+    },
+}
+if RUNNING_TESTS:
+    CACHES = {'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}}
+
+CELERY_BROKER_URL = 'memory://' if RUNNING_TESTS else f'{REDIS_URL}/{REDIS_BROKER_DB}'
+CELERY_BROKER_CONNECTION_TIMEOUT = 2
+CELERY_TASK_IGNORE_RESULT = True
+CELERY_BEAT_SCHEDULER = 'redbeat.RedBeatScheduler'
+CELERY_REDBEAT_REDIS_URL = f'{REDIS_URL}/{REDIS_BEAT_DB}'
+CELERY_BEAT_MAX_LOOP_INTERVAL = 5
+CELERY_REDBEAT_LOCK_TIMEOUT = 15
+CELERY_RESULT_BACKEND = None if RUNNING_TESTS else CELERY_REDBEAT_REDIS_URL
+SIDEBAR_REFRESH_SECONDS = int(os.environ.get('SIDEBAR_REFRESH_SECONDS', '300'))
+CELERY_BEAT_SCHEDULE = {
+    'popular-tags': {'task': 'core.tasks.refresh_popular_tags', 'schedule': SIDEBAR_REFRESH_SECONDS},
+    'best-members': {'task': 'core.tasks.refresh_best_members', 'schedule': SIDEBAR_REFRESH_SECONDS},
+    'publish-new-answers': {
+        'task': 'questions.tasks.publish_new_answer', 'schedule': 2, 'options': {'expires': 5},
+    },
+    'email-new-answers': {
+        'task': 'questions.tasks.email_new_answer', 'schedule': 2, 'options': {'expires': 5},
+    },
+}
+
+CENTRIFUGO_API_URL = os.environ.get('CENTRIFUGO_API_URL', 'http://centrifugo:8000' if IN_DOCKER else '')
+CENTRIFUGO_HTTP_API_KEY = os.environ.get('CENTRIFUGO_HTTP_API_KEY', '')
+CENTRIFUGO_CLIENT_TOKEN_HMAC_SECRET_KEY = os.environ.get('CENTRIFUGO_CLIENT_TOKEN_HMAC_SECRET_KEY', '')
+CENTRIFUGO_WS_URL = os.environ.get('CENTRIFUGO_WS_URL', '/connection/websocket' if IN_DOCKER else '')
+SITE_URL = os.environ.get('SITE_URL', 'http://localhost:8000').rstrip('/')
+
+DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', 'AskMeNow <notify@askmenow.local>')
 MAILERS = {
     'default': {
-        'BACKEND': 'django.core.mail.backends.console.EmailBackend',
+        'BACKEND': 'django.core.mail.backends.smtp.EmailBackend',
+        'OPTIONS': {
+            'host': os.environ.get('EMAIL_HOST', 'maildev' if IN_DOCKER else '127.0.0.1'),
+            'port': int(os.environ.get('EMAIL_PORT', '1025')),
+            'username': os.environ.get('EMAIL_HOST_USER', ''),
+            'password': os.environ.get('EMAIL_HOST_PASSWORD', ''),
+            'use_tls': os.environ.get('EMAIL_USE_TLS', 'False') == 'True',
+            'timeout': 5,
+        },
     },
 }

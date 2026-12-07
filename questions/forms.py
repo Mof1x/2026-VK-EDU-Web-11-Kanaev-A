@@ -2,7 +2,6 @@ from uuid import uuid4
 
 from django import forms
 from django.db import IntegrityError, transaction
-from django.db.models import Sum
 from django.utils.text import slugify
 
 from core.forms import StyledFieldsMixin
@@ -72,14 +71,16 @@ class AnswerForm(StyledFieldsMixin, forms.ModelForm):
 
 
 class VoteForm(forms.Form):
-    value = forms.TypedChoiceField(choices=VoteValue.choices, coerce=int)
+    value = forms.TypedChoiceField(choices=[*VoteValue.choices, (0, 'Убрать оценку')], coerce=int)
 
-    @transaction.atomic
     def save(self, *, target, user):
         value = self.cleaned_data['value']
-        target.votes.update_or_create(user=user, defaults={'value': value})
-        rating = target.votes.aggregate(total=Sum('value', default=0))['total']
-        return {'rating': rating, 'value': value}
+        if value == 0:
+            target.votes.filter(user=user).delete()
+        else:
+            target.votes.update_or_create(user=user, defaults={'value': value})
+        target.refresh_from_db(fields=['rating'])
+        return {'rating': target.rating, 'value': value}
 
 
 class AcceptAnswerForm(forms.Form):

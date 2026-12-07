@@ -1,4 +1,5 @@
 {% extends 'core/base.html' %}
+{% load static %}
 
 {% block title %}{{ question.title }}{% endblock %}
 
@@ -7,16 +8,23 @@
 
 <hr class="my-4">
 
-<section id="answers" class="answers-section mb-4">
-  <h2 class="h4 fw-bold mb-3">Ответы ({{ page.paginator.count }})</h2>
+<section id="answers" class="answers-section mb-4"
+  {% if realtime_url %}data-realtime-url="{{ realtime_url }}"
+    data-question-channel="questions:{{ question.pk }}" data-answer-page="{{ page.number }}"
+    data-realtime-token-url="{% url 'questions:realtime_token' question.pk %}"
+    data-live-answers-url="{% url 'questions:live_answers' question.pk %}"
+    data-answer-permalink="{% url 'questions:answer_permalink' 0 %}"{% endif %}>
+  <h2 class="h4 fw-bold mb-3">Ответы (<span data-answer-count>{{ page.paginator.count }}</span>)</h2>
+  <div class="alert alert-info" role="status" data-new-answer-notice hidden>
+    <span data-answer-notice-text></span>
+    <a class="alert-link" data-answer-notice-link hidden>Открыть ответ</a>
+  </div>
 
-  {% for answer in page %}
-    {% include 'questions/answer_card.html' with answer=answer %}
-  {% empty %}
-    <p class="text-muted">Пока нет ни одного ответа к этому вопросу.</p>
-  {% endfor %}
+  <div data-answer-list>
+    {% include 'questions/answer_list.html' %}
+  </div>
 
-  {% include 'questions/pagination.html' with anchor='#answers' %}
+  <div data-answer-pagination>{% include 'questions/pagination.html' with anchor='#answers' %}</div>
 </section>
 <h2 class="h4 mt-4">Добавить ответ</h2>
 {% if request.user.is_authenticated %}
@@ -30,4 +38,11 @@
   <button type="button" class="btn btn-ask-dark" disabled title="Войдите, чтобы добавить ответ">Опубликовать ответ</button>
   <a href="{% url 'core:login' %}?next={{ request.get_full_path|urlencode:'' }}" class="ms-2">Войти, чтобы ответить</a>
 {% endif %}
+{% endblock %}
+
+{% block scripts %}
+  {% if realtime_url %}
+    <script src="{% static 'questions/js/vendor/centrifuge.js' %}" defer></script>
+    <script src="{% static 'questions/js/realtime.js' %}" defer></script>
+  {% endif %}
 {% endblock %}
