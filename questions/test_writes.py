@@ -1,10 +1,12 @@
 from django.contrib.auth import get_user_model
+from django.core import mail
 from django.db import IntegrityError, connection, transaction
 from django.test import Client, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from .models import Answer, AnswerLike, Question, QuestionLike, Tag
+from .tasks import send_answer_email
 
 User = get_user_model()
 
@@ -41,15 +43,60 @@ class QuestionWriteTests(TestCase):
         self.assertRedirects(self.client.post(url, {'text': 'Гость'}), f'/login/?next={url}')
         self.client.force_login(self.reader)
         self.assertIn('text', self.client.post(url, {'text': ' '}).context['form'].errors)
-        Answer.objects.bulk_create([
+        existing = Answer.objects.bulk_create([
             Answer(question=self.question, author=self.author, text='Старый ответ', is_correct=(index == 3))
-            for index in range(10)
+            for index in range(30)
         ])
+        AnswerLike.objects.create(answer=existing[0], user=self.author, value=-1)
         response = self.client.post(url, {'text': 'Новый ответ', 'author': self.author.pk})
         answer = Answer.objects.get(text='Новый ответ')
         self.assertEqual(answer.author_id, self.reader.pk)
+        self.assertRedirects(response, f'{url}?page=1#answer-{answer.pk}')
+
+        response = self.client.post(url, {'text': 'Ещё один ответ'})
+        answer = Answer.objects.get(text='Ещё один ответ')
         self.assertRedirects(response, f'{url}?page=2#answer-{answer.pk}')
         self.assertContains(self.client.get(f'{url}?page=2'), f'id="answer-{answer.pk}"')
+
+    def test_live_answers_use_the_same_order_and_page_size_as_question_detail(self):
+        question_url = self.question.get_absolute_url()
+        fragment_url = reverse('questions:live_answers', args=[self.question.pk])
+        answers = Answer.objects.bulk_create([
+            Answer(author=self.author, question=self.question, text=f'Answer {index}')
+            for index in range(31)
+        ])
+        AnswerLike.objects.create(answer=answers[0], user=self.reader, value=-1)
+        AnswerLike.objects.create(answer=answers[-1], user=self.reader, value=1)
+        expected = list(self.client.get(question_url).context['page'])
+        response = self.client.get(fragment_url)
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload['html'].count('data-answer-id='), 30)
+        self.assertEqual(payload['count'], 31)
+        self.assertEqual(payload['latest_answer_id'], answers[-1].pk)
+        self.assertIn('?page=2#answers', payload['pagination'])
+        positions = [payload['html'].index(f'id="answer-{answer.pk}"') for answer in expected]
+        self.assertEqual(positions, sorted(positions))
+        page_two = self.client.get(fragment_url, {'page': 2}).json()
+        self.assertEqual(page_two['page'], 2)
+        self.assertIn(f'id="answer-{answers[0].pk}"', page_two['html'])
+
+    def test_email_link_resolves_to_the_current_page_after_a_vote(self):
+        self.author.email = 'author@example.com'
+        self.author.save(update_fields=['email'])
+        Answer.objects.bulk_create([
+            Answer(author=self.author, question=self.question, text=f'Previous {index}')
+            for index in range(30)
+        ])
+        answer = Answer.objects.create(author=self.reader, question=self.question, text='Latest')
+        send_answer_email(answer)
+        permalink = answer.get_absolute_url()
+        self.assertIn(permalink, mail.outbox[-1].body)
+        question_url = self.question.get_absolute_url()
+        self.assertRedirects(self.client.get(permalink), f'{question_url}?page=2#answer-{answer.pk}')
+
+        AnswerLike.objects.create(answer=answer, user=self.author)
+        self.assertRedirects(self.client.get(permalink), f'{question_url}?page=1#answer-{answer.pk}')
 
 
 class QuestionAjaxTests(TestCase):
@@ -63,7 +110,7 @@ class QuestionAjaxTests(TestCase):
     def setUp(self):
         self.client.defaults['HTTP_HOST'] = 'localhost'
 
-    def test_vote_question_and_answer_is_idempotent_and_can_change(self):
+    def test_vote_question_and_answer_is_idempotent_can_change_and_cancel(self):
         self.client.force_login(self.reader)
         for route, obj, model in (
             ('questions:question_vote', self.question, QuestionLike),
@@ -71,13 +118,13 @@ class QuestionAjaxTests(TestCase):
         ):
             with self.subTest(route=route):
                 url = reverse(route, args=[obj.pk])
-                for value in (1, 1, -1):
+                for value in (1, 1, -1, 0, 0, -1, 0):
                     response = self.client.post(url, {'value': value})
                     self.assertEqual(response.status_code, 200)
                     self.assertEqual(response.json(), {'rating': value, 'value': value})
-                    self.assertEqual(model.objects.filter(user=self.reader).count(), 1)
-                self.assertEqual(self.client.post(url, {'value': 0}).status_code, 400)
-        self.assertContains(self.client.get(self.question.get_absolute_url()), 'voted-down', count=2)
+                    self.assertEqual(model.objects.filter(user=self.reader).count(), int(value != 0))
+                self.assertEqual(self.client.post(url, {'value': 2}).status_code, 400)
+        self.assertNotContains(self.client.get(self.question.get_absolute_url()), 'aria-pressed="true"')
 
     def test_ajax_requires_post_session_csrf_and_existing_object(self):
         url = reverse('questions:question_vote', args=[self.question.pk])
@@ -123,6 +170,7 @@ class QuestionAjaxTests(TestCase):
     def test_rendering_current_votes_does_not_add_queries_per_card(self):
         self.client.force_login(self.reader)
         QuestionLike.objects.create(question=self.question, user=self.reader)
+        self.client.get('/')
         with CaptureQueriesContext(connection) as first:
             self.assertEqual(self.client.get('/').status_code, 200)
         Question.objects.bulk_create([

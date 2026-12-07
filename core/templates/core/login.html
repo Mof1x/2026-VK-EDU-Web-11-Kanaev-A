@@ -2,6 +2,14 @@
 {% block title %}Вход{% endblock %}
 {% block content %}
 <h1 class="h3 fw-bold mb-3">Вход</h1>
+{% if request.user.is_authenticated %}
+<form action="{% url 'core:logout' %}" method="post" class="form-card">
+  {% csrf_token %}
+  <input type="hidden" name="next" value="{{ request.get_full_path }}">
+  <p>Вы вошли как {{ request.user.get_username }}.</p>
+  <button type="submit" class="btn btn-ask-dark">Выйти</button>
+</form>
+{% else %}
 <form action="{% url 'core:login' %}" method="post" class="form-card">
   {% csrf_token %}
   {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
@@ -12,4 +20,5 @@
   <button type="submit" class="btn btn-ask-dark">Войти</button>
   <a href="{% url 'core:signup' %}" class="ms-2">Создать аккаунт</a>
 </form>
+{% endif %}
 {% endblock %}

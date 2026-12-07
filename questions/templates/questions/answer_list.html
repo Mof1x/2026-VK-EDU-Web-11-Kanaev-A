@@ -1,0 +1,5 @@
+{% for answer in page %}
+  {% include 'questions/answer_card.html' with answer=answer %}
+{% empty %}
+  <p class="text-muted" data-no-answers>Пока нет ни одного ответа к этому вопросу.</p>
+{% endfor %}

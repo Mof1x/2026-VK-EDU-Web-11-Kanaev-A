@@ -43,6 +43,14 @@ class AccountTests(TestCase):
                     'username': 'andrei', 'password': PASSWORD, 'next': target,
                 })
                 self.assertRedirects(response, result, fetch_redirect_response=False)
+                self.client.logout()
+
+    def test_authenticated_login_shows_logout_instead_of_login_form(self):
+        self.client.force_login(self.user)
+        response = self.client.get('/login/')
+        self.assertContains(response, 'action="/logout/"')
+        self.assertContains(response, 'Вы вошли как andrei.')
+        self.assertNotContains(response, 'name="password"')
 
     def test_logout_requires_csrf_and_stays_on_public_page(self):
         client = Client(enforce_csrf_checks=True, HTTP_HOST='localhost')

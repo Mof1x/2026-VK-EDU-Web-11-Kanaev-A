@@ -38,8 +38,9 @@ def csrf_failure(request, reason=''):
     return django_csrf_failure(request, reason=reason)
 
 
+@transaction.atomic
 def save_vote(request, model, pk):
-    target = model.objects.filter(pk=pk).first()
+    target = model.objects.select_for_update(no_key=True).filter(pk=pk).first()
     if target is None:
         return json_error('Объект не найден.', 404)
     form = VoteForm(request.POST)
