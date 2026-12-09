@@ -37,7 +37,7 @@ def tagged_questions(request, tag):
 
 @require_http_methods(['GET', 'HEAD'])
 def search_suggestions(request):
-    query = request.GET.get('q', '').strip()[:100]
+    query = request.GET.get('q', '')
     return JsonResponse({'results': [
         {'title': question.title, 'url': question.get_absolute_url()}
         for question in search_questions(query).only('title')[:8]

@@ -9,18 +9,12 @@ from django.utils import timezone
 from .pagination import ANSWERS_PER_PAGE
 
 
-class TagQuerySet(models.QuerySet):
-    def popular(self):
-        return self.annotate(question_count=models.Count('questions')).order_by(
-            '-question_count', 'name',
-        )
+ANSWER_ORDERING = ('-is_correct', '-rating', 'created_at', 'id')
 
 
 class Tag(models.Model):
     name = models.CharField('название', max_length=100, unique=True)
     slug = models.SlugField('ярлык', max_length=120, unique=True, allow_unicode=True)
-
-    objects = TagQuerySet.as_manager()
 
     class Meta:
         verbose_name = 'тег'
@@ -104,21 +98,21 @@ class AnswerQuerySet(models.QuerySet):
 
     def page_for(self, answer, page_size):
         rated = self.filter(question_id=answer.question_id)
-        is_correct, rating = rated.values_list('is_correct', 'rating').get(pk=answer.pk)
-        earlier = models.Q(created_at__lt=answer.created_at) | models.Q(
-            created_at=answer.created_at, pk__lt=answer.pk,
-        )
-        precedes = models.Q(is_correct=is_correct) & (
-            models.Q(rating__gt=rating) | (models.Q(rating=rating) & earlier)
-        )
-        if not is_correct:
-            precedes |= models.Q(is_correct=True)
+        fields = [ordering.lstrip('-') for ordering in ANSWER_ORDERING]
+        values = rated.values_list(*fields).get(pk=answer.pk)
+        # A row precedes this answer when its first differing sort key comes before ours.
+        precedes = models.Q()
+        equal_prefix = models.Q()
+        for ordering, field, value in zip(ANSWER_ORDERING, fields, values, strict=True):
+            comparison = 'gt' if ordering.startswith('-') else 'lt'
+            precedes |= equal_prefix & models.Q(**{f'{field}__{comparison}': value})
+            equal_prefix &= models.Q(**{field: value})
         preceding_count = rated.filter(precedes).count()
         return preceding_count // page_size + 1
 
     def for_question(self, question):
         return self.filter(question=question).select_related('author__profile').order_by(
-            '-is_correct', '-rating', 'created_at', 'pk',
+            *ANSWER_ORDERING,
         )
 
 
@@ -148,7 +142,7 @@ class Answer(models.Model):
         ]
         indexes = [
             models.Index(
-                fields=['question', '-is_correct', '-rating', 'created_at', 'id'],
+                fields=['question', *ANSWER_ORDERING],
                 name='answer_question_order_idx',
             ),
             models.Index(fields=['created_at'], name='answer_recent_idx'),

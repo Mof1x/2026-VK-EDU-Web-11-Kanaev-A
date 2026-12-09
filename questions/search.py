@@ -9,7 +9,7 @@ from .models import Question
 
 
 def search_questions(text):
-    terms = re.findall(r'[^\W_]+(?:\+\+|#)?', unicodedata.normalize('NFC', text[:100]))[:12]
+    terms = re.findall(r'[^\W_]+(?:\+\+|#)?', unicodedata.normalize('NFC', text.strip()[:100]))[:12]
     if sum(map(len, terms)) < 2:
         return Question.objects.none()
 

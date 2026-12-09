@@ -25,21 +25,12 @@ avatar_validators = [
 ]
 
 
-class ProfileQuerySet(models.QuerySet):
-    def top_contributors(self):
-        return self.select_related('user').annotate(
-            question_count=models.Count('user__questions'),
-        ).filter(question_count__gt=0).order_by('-question_count', 'user__username')
-
-
 class Profile(models.Model):
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
         related_name='profile', verbose_name='пользователь',
     )
     avatar = models.ImageField('аватар', upload_to=avatar_path, blank=True, validators=avatar_validators)
-
-    objects = ProfileQuerySet.as_manager()
 
     class Meta:
         verbose_name = 'профиль'

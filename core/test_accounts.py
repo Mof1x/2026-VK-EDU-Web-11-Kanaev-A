@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import transaction
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from PIL import Image
@@ -127,3 +128,30 @@ class AccountTests(TestCase):
             self.assertTrue(Path(avatar.path).is_file())
             self.assertContains(self.client.get(reverse('core:profile')), avatar.url)
             self.assertContains(self.client.get('/'), f'src="{avatar.url}"')
+
+    def test_replacing_and_clearing_avatar_removes_previous_files_on_commit(self):
+        self.client.force_login(self.user)
+        fields = {'email': self.user.email, 'first_name': self.user.first_name}
+        with TemporaryDirectory() as media, override_settings(MEDIA_ROOT=media):
+            self.assertRedirects(self.client.post('/profile/', {**fields, 'avatar': png_file()}), '/profile/')
+            old_path = Path(Profile.objects.get(user=self.user).avatar.path)
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post('/profile/', {**fields, 'avatar': png_file('replacement.png')})
+                self.assertRedirects(response, '/profile/')
+                self.assertTrue(old_path.is_file())
+            self.assertFalse(old_path.exists())
+
+            new_path = Path(Profile.objects.get(user=self.user).avatar.path)
+            with transaction.atomic():
+                response = self.client.post('/profile/', {**fields, 'avatar-clear': 'on'})
+                self.assertRedirects(response, '/profile/')
+                transaction.set_rollback(True)
+            self.assertTrue(new_path.is_file())
+            self.assertTrue(Profile.objects.get(user=self.user).avatar)
+
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post('/profile/', {**fields, 'avatar-clear': 'on'})
+                self.assertRedirects(response, '/profile/')
+                self.assertTrue(new_path.is_file())
+            self.assertFalse(new_path.exists())
+            self.assertFalse(Profile.objects.get(user=self.user).avatar)

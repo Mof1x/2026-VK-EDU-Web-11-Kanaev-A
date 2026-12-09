@@ -32,7 +32,7 @@ def deliver_pending(kind, send, answer_id=None):
                 return
             try:
                 send(notification.answer)
-            except (OSError, json.JSONDecodeError) as error:
+            except OSError as error:
                 logger.warning(
                     'Could not deliver answer notification %s (%s). Will retry.',
                     notification.pk, type(error).__name__,
@@ -58,9 +58,16 @@ def publish_answer(answer):
         headers={'Content-Type': 'application/json', 'X-API-Key': settings.CENTRIFUGO_HTTP_API_KEY},
     )
     with urlopen(request, timeout=5) as response:
-        result = json.load(response)
-    if 'error' in result:
+        try:
+            result = json.load(response)
+        except ValueError as error:
+            raise OSError('Centrifugo returned invalid JSON.') from error
+    if not isinstance(result, dict):
+        raise OSError('Centrifugo returned an unexpected response.')
+    if result.get('error') is not None:
         raise OSError('Centrifugo declined publication.')
+    if 'result' in result and not isinstance(result['result'], dict):
+        raise OSError('Centrifugo returned an unexpected response.')
 
 
 def send_answer_email(answer):

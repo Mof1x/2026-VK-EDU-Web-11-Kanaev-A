@@ -1,12 +1,15 @@
+from io import BytesIO
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
 from django.core import mail
 from django.db import IntegrityError, connection, transaction
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
-from .models import Answer, AnswerLike, Question, QuestionLike, Tag
-from .tasks import send_answer_email
+from .models import Answer, AnswerLike, AnswerNotification, Question, QuestionLike, Tag
+from .tasks import deliver_pending, publish_answer, send_answer_email
 
 User = get_user_model()
 
@@ -57,6 +60,43 @@ class QuestionWriteTests(TestCase):
         answer = Answer.objects.get(text='Ещё один ответ')
         self.assertRedirects(response, f'{url}?page=2#answer-{answer.pk}')
         self.assertContains(self.client.get(f'{url}?page=2'), f'id="answer-{answer.pk}"')
+
+    def test_three_max_length_tags_allow_spaces_after_commas(self):
+        self.client.force_login(self.author)
+        names = [character * 100 for character in 'abc']
+        response = self.client.post('/ask/', {
+            'title': 'Три длинных тега', 'text': 'Текст вопроса', 'tags_text': ', '.join(names),
+        })
+        created = Question.objects.get(title='Три длинных тега')
+        self.assertRedirects(response, created.get_absolute_url())
+        self.assertCountEqual(created.tags.values_list('name', flat=True), names)
+
+    def test_permalink_order_matches_list_when_answers_are_tied(self):
+        answers = Answer.objects.bulk_create([
+            Answer(author=self.author, question=self.question, text=str(index), is_correct=index == 3)
+            for index in range(7)
+        ])
+        Answer.objects.filter(question=self.question).update(created_at=answers[0].created_at)
+        AnswerLike.objects.create(answer=answers[-1], user=self.reader, value=1)
+        AnswerLike.objects.create(answer=answers[0], user=self.reader, value=-1)
+        for index, answer in enumerate(Answer.objects.for_question(self.question)):
+            self.assertEqual(Answer.objects.page_for(answer, 2), index // 2 + 1)
+
+    @override_settings(CENTRIFUGO_API_URL='http://centrifugo:8000', CENTRIFUGO_HTTP_API_KEY='test')
+    def test_invalid_realtime_response_delays_only_that_notification(self):
+        answers = Answer.objects.bulk_create([
+            Answer(author=self.reader, question=self.question, text=text) for text in ('first', 'second')
+        ])
+        kind = AnswerNotification.Kind.REALTIME
+        first, second = [AnswerNotification.objects.create(answer=answer, kind=kind) for answer in answers]
+        original_time = first.next_attempt_at
+        with patch('questions.tasks.urlopen', side_effect=[BytesIO(b'null'), BytesIO(b'{"result": {}}')]):
+            deliver_pending(kind, publish_answer)
+        first.refresh_from_db()
+        second.refresh_from_db()
+        self.assertGreater(first.next_attempt_at, original_time)
+        self.assertIsNone(first.delivered_at)
+        self.assertIsNotNone(second.delivered_at)
 
     def test_live_answers_use_the_same_order_and_page_size_as_question_detail(self):
         question_url = self.question.get_absolute_url()

@@ -1,0 +1,5 @@
+{% if user.is_authenticated %}
+  <a href="{% url 'questions:ask' %}" class="btn btn-ask-primary {{ css_class }}">Задать вопрос</a>
+{% else %}
+  <button type="button" class="btn btn-ask-primary {{ css_class }}" disabled title="Войдите, чтобы задать вопрос">Задать вопрос</button>
+{% endif %}

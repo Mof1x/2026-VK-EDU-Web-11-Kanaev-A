@@ -1,16 +1,20 @@
+from contextlib import contextmanager, suppress
 from datetime import timedelta
 from itertools import chain
+from threading import Lock
 
 from dateutil.relativedelta import relativedelta
 from django.core.cache import cache
 from django.db.models import Count, Max, Q
 from django.db.models.functions import Collate
 from django.utils import timezone
+from redis.exceptions import RedisError
 
 from questions.models import Answer, Question, Tag
 
 POPULAR_TAGS_KEY = 'sidebar:popular-tags:v1'
 BEST_MEMBERS_KEY = 'sidebar:best-members:v1'
+_local_fill_lock = Lock()
 
 
 def load_popular_tags():
@@ -41,14 +45,40 @@ def load_best_members():
     return list(names.values())[:10]
 
 
+@contextmanager
+def sidebar_fill_lock():
+    create_lock = getattr(cache, 'lock', None)
+    if create_lock is None:
+        with _local_fill_lock:
+            yield
+        return
+
+    lock = None
+    acquired = False
+    with suppress(RedisError):
+        lock = create_lock('sidebar:fill:v1', timeout=30, blocking_timeout=2)
+        if lock is not None:
+            acquired = lock.acquire()
+    try:
+        yield
+    finally:
+        if acquired:
+            with suppress(RedisError):
+                lock.release()
+
+
 def cached_sidebar_data():
     loaders = {POPULAR_TAGS_KEY: load_popular_tags, BEST_MEMBERS_KEY: load_best_members}
     data = cache.get_many(loaders)
     if data is None:
-        # django-redis returns None when IGNORE_EXCEPTIONS suppresses a connection error.
+        # django-redis suppresses connection errors so the page can fall back to PostgreSQL.
         return {key: load() for key, load in loaders.items()}
+    if data.keys() >= loaders.keys():
+        return data
 
-    missing = {key: load() for key, load in loaders.items() if key not in data}
-    if missing:
-        cache.set_many(missing)
-    return data | missing
+    with sidebar_fill_lock():
+        data = cache.get_many(loaders)
+        missing = {key: load() for key, load in loaders.items() if key not in (data or {})}
+        if data is not None and missing:
+            cache.set_many(missing)
+        return (data or {}) | missing

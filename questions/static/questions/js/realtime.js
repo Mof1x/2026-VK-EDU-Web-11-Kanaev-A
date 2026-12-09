@@ -5,6 +5,8 @@ const pagination = answerSection.querySelector('[data-answer-pagination]');
 const notice = answerSection.querySelector('[data-new-answer-notice]');
 const noticeText = notice.querySelector('[data-answer-notice-text]');
 const noticeLink = notice.querySelector('[data-answer-notice-link]');
+let answerRevision = 0;
+document.addEventListener('answer-state-changed', () => { answerRevision += 1; });
 const webSocketUrl = new URL(answerSection.dataset.realtimeUrl, location.href);
 if (webSocketUrl.protocol === 'https:') webSocketUrl.protocol = 'wss:';
 if (webSocketUrl.protocol === 'http:') webSocketUrl.protocol = 'ws:';
@@ -30,9 +32,14 @@ async function refreshAnswerPage() {
   const url = new URL(answerSection.dataset.liveAnswersUrl, location.href);
   url.search = location.search;
   url.searchParams.set('page', answerSection.dataset.answerPage);
-  const response = await fetch(url, { cache: 'no-store' });
-  if (!response.ok) throw new Error('Не удалось обновить ответы.');
-  const data = await response.json();
+  let revision;
+  let data;
+  do {
+    revision = answerRevision;
+    const response = await fetch(url, { cache: 'no-store' });
+    if (!response.ok) throw new Error('Не удалось обновить ответы.');
+    data = await response.json();
+  } while (revision !== answerRevision);
 
   answerList.innerHTML = data.html;
   answerCount.textContent = data.count;

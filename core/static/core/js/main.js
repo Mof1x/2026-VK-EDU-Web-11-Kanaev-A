@@ -50,13 +50,20 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  const pendingVotes = new WeakSet();
+  function currentVoteForm(form) {
+    if (form.isConnected) return form;
+    return Array.from(document.querySelectorAll('[data-vote]'))
+      .find((candidate) => candidate.action === form.action);
+  }
+
+  const pendingVotes = new Set();
   document.addEventListener('submit', async (event) => {
     const form = event.target;
     if (!form.matches('[data-vote]')) return;
     event.preventDefault();
-    if (pendingVotes.has(form) || !event.submitter || event.submitter.disabled) return;
-    pendingVotes.add(form);
+    const action = form.action;
+    if (pendingVotes.has(action) || !event.submitter || event.submitter.disabled) return;
+    pendingVotes.add(action);
     const error = form.querySelector('[data-ajax-error]');
     const buttons = Array.from(form.querySelectorAll('button[type="submit"]'));
     error.hidden = true;
@@ -66,12 +73,17 @@ document.addEventListener('DOMContentLoaded', () => {
       const response = send(form, event.submitter, selected ? '0' : event.submitter.value);
       buttons.forEach((button) => { button.disabled = true; });
       const result = await response;
-      if (result) updateVote(form, buttons, result);
+      if (result) {
+        const current = currentVoteForm(form);
+        if (current) updateVote(current, current.querySelectorAll('button[type="submit"]'), result);
+        if (form.closest('[data-answer-id]')) document.dispatchEvent(new Event('answer-state-changed'));
+      }
     } catch (failure) {
       buttons.forEach((button, index) => { button.disabled = previous[index]; });
-      showError(error, failure);
+      const current = currentVoteForm(form);
+      if (current) showError(current.querySelector('[data-ajax-error]'), failure);
     } finally {
-      pendingVotes.delete(form);
+      pendingVotes.delete(action);
     }
   });
 
@@ -93,6 +105,7 @@ document.addEventListener('DOMContentLoaded', () => {
       acceptButtons.forEach((button) => { button.disabled = true; });
       const result = await response;
       if (!result) return;
+      document.dispatchEvent(new Event('answer-state-changed'));
       document.querySelectorAll('[data-answer-id]').forEach((card) => {
         const selected = card.dataset.answerId === String(result.answer_id);
         card.classList.toggle('border-success', selected);

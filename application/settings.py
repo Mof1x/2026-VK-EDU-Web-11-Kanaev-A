@@ -165,7 +165,7 @@ USE_TZ = True
 STATIC_URL = '/static/'
 STATIC_ROOT = BASE_DIR / 'static'
 
-MEDIA_URL = '/media/'
+MEDIA_URL = '/uploads/'
 MEDIA_ROOT = BASE_DIR / 'media'
 
 
@@ -219,7 +219,7 @@ CENTRIFUGO_API_URL = os.environ.get('CENTRIFUGO_API_URL', 'http://centrifugo:800
 CENTRIFUGO_HTTP_API_KEY = os.environ.get('CENTRIFUGO_HTTP_API_KEY', '')
 CENTRIFUGO_CLIENT_TOKEN_HMAC_SECRET_KEY = os.environ.get('CENTRIFUGO_CLIENT_TOKEN_HMAC_SECRET_KEY', '')
 CENTRIFUGO_WS_URL = os.environ.get('CENTRIFUGO_WS_URL', '/connection/websocket' if IN_DOCKER else '')
-SITE_URL = os.environ.get('SITE_URL', 'http://localhost:8000').rstrip('/')
+SITE_URL = os.environ.get('SITE_URL', 'http://localhost').rstrip('/')
 
 DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', 'AskMeNow <notify@askmenow.local>')
 MAILERS = {

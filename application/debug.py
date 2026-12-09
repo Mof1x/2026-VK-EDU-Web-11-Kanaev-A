@@ -16,7 +16,8 @@ def docker_gateway():
 
 
 def show_toolbar_in_docker(request):
-    if not settings.DEBUG:
+    # Keep request diagnostics out of the public benchmark response.
+    if not settings.DEBUG or request.path_info == '/benchmark/dynamic':
         return False
 
     peer = request.META.get('REMOTE_ADDR')

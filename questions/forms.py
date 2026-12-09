@@ -14,7 +14,7 @@ class QuestionForm(StyledFieldsMixin, forms.ModelForm):
         label='Теги',
         required=False,
         help_text='До трёх тегов через запятую.',
-        max_length=302,
+        max_length=304,
     )
 
     class Meta:
