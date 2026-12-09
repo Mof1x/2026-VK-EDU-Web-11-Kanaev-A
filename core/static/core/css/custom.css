@@ -712,3 +712,14 @@ hr {
     margin: 0 0.1rem;
   }
 }
+.search-suggestions {
+  position: absolute;
+  z-index: 20;
+  inset: calc(100% + .35rem) 0 auto;
+  max-height: 18rem;
+  overflow: auto;
+}
+
+.search-suggestions[hidden] {
+  display: none;
+}

@@ -1,3 +1,5 @@
+from functools import partial
+
 from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
@@ -51,20 +53,19 @@ class ProfileForm(StyledFieldsMixin, forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.profile = getattr(self.instance, 'profile', None) or Profile(user=self.instance)
-        self.initial['avatar'] = self.profile.avatar
+        profile = getattr(self.instance, 'profile', None)
+        if profile is not None:
+            self.initial['avatar'] = profile.avatar
 
     @transaction.atomic
     def save(self, commit=True):
         user = super().save(commit=commit)
         if commit:
-            avatar = self.cleaned_data['avatar']
-            if avatar is False:
-                self.profile.avatar = ''
-            elif avatar:
-                self.profile.avatar = avatar
-            if self.profile.pk is None:
-                Profile.objects.get_or_create(user=user, defaults={'avatar': self.profile.avatar})
-            elif 'avatar' in self.changed_data:
-                self.profile.save(update_fields=['avatar'])
+            profile, _ = Profile.objects.get_or_create(user=user)
+            if 'avatar' in self.changed_data:
+                previous = profile.avatar
+                profile.avatar = self.cleaned_data['avatar'] or ''
+                profile.save(update_fields=['avatar'])
+                if previous and previous.name != profile.avatar.name:
+                    transaction.on_commit(partial(previous.storage.delete, previous.name), robust=True)
         return user

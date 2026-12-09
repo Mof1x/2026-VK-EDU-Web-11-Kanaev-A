@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>AskMeNow — Server benchmark</title>
+</head>
+<body>
+    <main>
+        <h1>AskMeNow server benchmark</h1>
+        <p>This document is served by nginx and Gunicorn for homework 6.</p>
+        <p>Response marker <code>0000000000000000</code></p>
+        <h2>Static document</h2>
+        <p>On the nginx endpoint, the server reads this document from its static directory.
+            When requesting the Gunicorn endpoint directly, Django opens the same file and
+            returns it as a file response. Both servers use the collected copy of this document.</p>
+        <h2>Dynamic document</h2>
+        <p>The Django view loads the template into memory and replaces the response marker
+            on each uncached request. A generated marker has the same length as the original.
+            The dynamic and static responses therefore carry the same number of document bytes.</p>
+        <h2>Proxy with and without a cache</h2>
+        <p>The uncached proxy route forwards requests to the dynamic Django view.
+            The cached route uses the same view to fill its cache and can serve the stored
+            response for a limited time. The response header identifies a cache hit or miss.</p>
+        <p>Only the dedicated demonstration route is cacheable by the proxy.
+            Requests carrying cookies or an Authorization header bypass that cache.</p>
+        <h2>Measurement</h2>
+        <p>All five routes are measured from the same client with the same request count,
+            concurrency and connection options. The client records throughput, latency,
+            response length and errors for each route. The proxy cache is warmed before
+            recording its performance.</p>
+    </main>
+</body>
+</html>

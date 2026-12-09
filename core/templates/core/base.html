@@ -20,27 +20,21 @@
             <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-message-circle-question-mark preview-icon"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>
             <span>AskMeNow</span>
           </a>
-          {% if request.user.is_authenticated %}
-            <a href="{% url 'questions:ask' %}" class="btn btn-ask-primary d-md-none">Задать вопрос</a>
-          {% else %}
-            <button type="button" class="btn btn-ask-primary d-md-none" disabled title="Войдите, чтобы задать вопрос">Задать вопрос</button>
-          {% endif %}
+          {% include 'core/includes/ask_button.html' with user=request.user css_class='d-md-none' only %}
         </div>
 
         <div class="col-12 col-md d-flex justify-content-center">
-          <form class="search-input-wrap" action="{% url 'questions:index' %}" method="get">
+          <div class="search-input-wrap" role="search" data-suggestions-url="{% url 'questions:search_suggestions' %}">
             <span class="search-icon"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-search preview-icon"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg></span>
             <label for="headerSearch" class="visually-hidden">Поиск</label>
-            <input type="search" class="form-control" id="headerSearch" name="q" placeholder="Поиск по вопросам..." aria-label="Поиск по вопросам">
-          </form>
+            <input type="search" class="form-control" id="headerSearch" name="q" placeholder="Поиск по вопросам..."
+                   maxlength="100" autocomplete="off" aria-controls="headerSuggestions">
+            <ul id="headerSuggestions" class="search-suggestions list-group shadow-sm" aria-label="Подсказки поиска" hidden></ul>
+          </div>
         </div>
 
         <div class="col-12 col-md-auto d-flex align-items-center justify-content-end gap-3">
-          {% if request.user.is_authenticated %}
-            <a href="{% url 'questions:ask' %}" class="btn btn-ask-primary d-none d-md-inline-block">Задать вопрос</a>
-          {% else %}
-            <button type="button" class="btn btn-ask-primary d-none d-md-inline-block" disabled title="Войдите, чтобы задать вопрос">Задать вопрос</button>
-          {% endif %}
+          {% include 'core/includes/ask_button.html' with user=request.user css_class='d-none d-md-inline-block' only %}
           {% if request.user.is_authenticated %}
             <div class="header-userblock userblock-auth">
               {% include 'core/includes/user_avatar.html' with user=request.user css_class='user-avatar-sm' only %}
@@ -80,7 +74,7 @@
             <h2 class="sidebar-title">Популярные теги</h2>
             <div class="tag-cloud">
               {% for popular_tag, color_class in sidebar_tags %}
-                <a href="{{ popular_tag.get_absolute_url }}" class="tag-cloud-item {{ color_class }}">{{ popular_tag.name }}</a>
+                <a href="{% url 'questions:tag' popular_tag.slug %}" class="tag-cloud-item {{ color_class }}">{{ popular_tag.name }}</a>
               {% empty %}
                 <span class="text-muted">Тегов пока нет.</span>
               {% endfor %}
@@ -90,8 +84,8 @@
           <div class="sidebar-box">
             <h2 class="sidebar-title">Лучшие участники</h2>
             <ul class="best-members-list">
-              {% for profile in sidebar_members %}
-                <li>{{ profile.user.get_full_name|default:profile.user.username }}</li>
+              {% for member in sidebar_members %}
+                <li>{{ member }}</li>
               {% empty %}
                 <li class="text-muted">Участников пока нет.</li>
               {% endfor %}
@@ -111,5 +105,7 @@
 
   <script src="{% static 'core/js/bootstrap.bundle.min.js' %}"></script>
   <script src="{% static 'core/js/main.js' %}"></script>
+  <script src="{% static 'core/js/search.js' %}" defer></script>
+  {% block scripts %}{% endblock %}
 </body>
 </html>

@@ -1,21 +1,20 @@
 from django.conf import settings
+from django.contrib.postgres.indexes import GinIndex
+from django.contrib.postgres.search import SearchVector
 from django.db import models
 from django.db.models.functions import Coalesce
 from django.urls import reverse
+from django.utils import timezone
+
+from .pagination import ANSWERS_PER_PAGE
 
 
-class TagQuerySet(models.QuerySet):
-    def popular(self):
-        return self.annotate(question_count=models.Count('questions')).order_by(
-            '-question_count', 'name',
-        )
+ANSWER_ORDERING = ('-is_correct', '-rating', 'created_at', 'id')
 
 
 class Tag(models.Model):
     name = models.CharField('название', max_length=100, unique=True)
     slug = models.SlugField('ярлык', max_length=120, unique=True, allow_unicode=True)
-
-    objects = TagQuerySet.as_manager()
 
     class Meta:
         verbose_name = 'тег'
@@ -50,7 +49,6 @@ class QuestionQuerySet(models.QuerySet):
 
     def with_cards(self):
         return self.select_related('author__profile').prefetch_related('tags').annotate(
-            rating=total_for(QuestionLike, 'question', models.Sum('value')),
             answer_count=total_for(Answer, 'question', models.Count('pk')),
         )
 
@@ -61,7 +59,7 @@ class QuestionQuerySet(models.QuerySet):
         return self.with_cards().order_by('-rating', '-created_at', '-pk')
 
     def for_tag(self, tag):
-        return self.filter(tags=tag).newest()
+        return self.filter(tags=tag).hottest()
 
 
 class Question(models.Model):
@@ -73,6 +71,7 @@ class Question(models.Model):
     text = models.TextField('текст')
     tags = models.ManyToManyField(Tag, related_name='questions', verbose_name='теги', blank=True)
     created_at = models.DateTimeField('дата создания', auto_now_add=True)
+    rating = models.BigIntegerField(db_default=0, editable=False)
 
     objects = QuestionQuerySet.as_manager()
 
@@ -81,6 +80,9 @@ class Question(models.Model):
         verbose_name_plural = 'вопросы'
         indexes = [
             models.Index(fields=['-created_at', '-id'], name='question_latest_idx'),
+            models.Index(fields=['-rating', '-created_at', '-id'], name='question_hot_idx'),
+            GinIndex(SearchVector('title', 'text', config='russian'), name='question_search_ru_gin'),
+            GinIndex(SearchVector('title', 'text', config='english'), name='question_search_en_gin'),
         ]
 
     def __str__(self):
@@ -95,19 +97,23 @@ class AnswerQuerySet(models.QuerySet):
         return self.annotate(viewer_vote=viewer_vote_for(AnswerLike, 'answer', user))
 
     def page_for(self, answer, page_size):
-        earlier = models.Q(created_at__lt=answer.created_at) | models.Q(
-            created_at=answer.created_at, pk__lt=answer.pk,
-        )
-        precedes = models.Q(is_correct=answer.is_correct) & earlier
-        if not answer.is_correct:
-            precedes |= models.Q(is_correct=True)
-        preceding_count = self.filter(question_id=answer.question_id).filter(precedes).count()
+        rated = self.filter(question_id=answer.question_id)
+        fields = [ordering.lstrip('-') for ordering in ANSWER_ORDERING]
+        values = rated.values_list(*fields).get(pk=answer.pk)
+        # A row precedes this answer when its first differing sort key comes before ours.
+        precedes = models.Q()
+        equal_prefix = models.Q()
+        for ordering, field, value in zip(ANSWER_ORDERING, fields, values, strict=True):
+            comparison = 'gt' if ordering.startswith('-') else 'lt'
+            precedes |= equal_prefix & models.Q(**{f'{field}__{comparison}': value})
+            equal_prefix &= models.Q(**{field: value})
+        preceding_count = rated.filter(precedes).count()
         return preceding_count // page_size + 1
 
     def for_question(self, question):
-        return self.filter(question=question).select_related('author__profile').annotate(
-            rating=total_for(AnswerLike, 'answer', models.Sum('value')),
-        ).order_by('-is_correct', 'created_at', 'pk')
+        return self.filter(question=question).select_related('author__profile').order_by(
+            *ANSWER_ORDERING,
+        )
 
 
 class Answer(models.Model):
@@ -121,6 +127,7 @@ class Answer(models.Model):
     text = models.TextField('текст')
     is_correct = models.BooleanField('верный ответ', default=False)
     created_at = models.DateTimeField('дата создания', auto_now_add=True)
+    rating = models.BigIntegerField(db_default=0, editable=False)
 
     objects = AnswerQuerySet.as_manager()
 
@@ -134,11 +141,45 @@ class Answer(models.Model):
             ),
         ]
         indexes = [
-            models.Index(fields=['question', '-is_correct', 'created_at', 'id'], name='answer_question_order_idx'),
+            models.Index(
+                fields=['question', *ANSWER_ORDERING],
+                name='answer_question_order_idx',
+            ),
+            models.Index(fields=['created_at'], name='answer_recent_idx'),
         ]
 
     def __str__(self):
         return self.text[:80]
+
+    def get_absolute_url(self):
+        return reverse('questions:answer_permalink', kwargs={'answer_id': self.pk})
+
+    def get_page_url(self):
+        page = type(self).objects.page_for(self, ANSWERS_PER_PAGE)
+        return f'{self.question.get_absolute_url()}?page={page}#answer-{self.pk}'
+
+
+class AnswerNotification(models.Model):
+    class Kind(models.TextChoices):
+        EMAIL = 'email'
+        REALTIME = 'realtime'
+
+    answer = models.ForeignKey(Answer, on_delete=models.CASCADE)
+    kind = models.CharField(max_length=8, choices=Kind)
+    next_attempt_at = models.DateTimeField(default=timezone.now)
+    delivered_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['answer', 'kind'], name='unique_answer_notification'),
+        ]
+        indexes = [
+            models.Index(
+                fields=['kind', 'next_attempt_at', 'id'],
+                condition=models.Q(delivered_at__isnull=True),
+                name='pending_answer_notification',
+            ),
+        ]
 
 
 class VoteValue(models.IntegerChoices):

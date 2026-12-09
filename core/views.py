@@ -13,6 +13,11 @@ class LoginView(DjangoLoginView):
     template_name = 'core/login.html'
     authentication_form = LoginForm
 
+    def post(self, request, *args, **kwargs):
+        if request.user.is_authenticated:
+            return self.get(request, *args, **kwargs)
+        return super().post(request, *args, **kwargs)
+
 
 class SiteLogoutView(LogoutView):
     next_page = reverse_lazy('questions:index')
